@@ -110,7 +110,8 @@ final class UploadManager: ObservableObject {
 
             // 3) 上传（短暂网络抖动自动重试，最多 3 次）
             UploadProgressDelegate.shared.onProgress = { [weak self] sentBytes, totalBytes in
-                self?.post { self.sent = sentBytes; self.curSize = totalBytes }
+                guard let self = self else { return }
+                self.post { self.sent = sentBytes; self.curSize = totalBytes }
             }
             var ok = false
             var status = "failed"

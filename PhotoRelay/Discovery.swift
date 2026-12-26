@@ -83,8 +83,8 @@ enum UDPDiscovery {
                let mptr = cur.pointee.ifa_netmask,
                aptr.pointee.sa_family == UInt8(AF_INET),
                mptr.pointee.sa_family == UInt8(AF_INET) {
-                let ip = aptr.withMemoryRebound(to: sockaddr_in.self, capacity: 1).pointee.sin_addr.s_addr
-                let mask = mptr.withMemoryRebound(to: sockaddr_in.self, capacity: 1).pointee.sin_addr.s_addr
+                let ip = aptr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr.s_addr }
+                let mask = mptr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr.s_addr }
                 let b = (ip & mask) | ~mask
                 if b != 0 && b != 0xFFFF_FFFF {
                     result.append(b)
