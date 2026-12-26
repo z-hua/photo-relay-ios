@@ -1,0 +1,7 @@
+build/
+PhotoRelay.xcodeproj/
+*.xcworkspace
+DerivedData/
+out/
+.DS_Store
+__pycache__/
