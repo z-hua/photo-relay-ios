@@ -157,6 +157,44 @@ struct GalleryView: View {
     @State private var selected: Set<String> = []
     @State private var deleteAfter: Bool = true
     @State private var confirmStart = false
+    @State private var expandedYears: Set<String> = []
+    @State private var expandedMonths: Set<String> = []
+    @State private var expandedDays: Set<String> = []
+    @State private var didInitExpand = false
+
+    /// 年 → 月 → 日 三级树（store.groups 已按日期新→旧排好）
+    private var tree: [YGroup] {
+        var years: [YGroup] = []
+        for g in store.groups {
+            let y = String(g.date.prefix(4))
+            let ym = String(g.date.prefix(7))
+            let dCount = g.items.count
+            let dBytes = g.items.reduce(Int64(0)) { $0 + $1.size }
+            if years.isEmpty || years[years.count - 1].year != y {
+                years.append(YGroup(year: y, months: [], count: 0, bytes: 0))
+            }
+            var months = years[years.count - 1].months
+            if months.isEmpty || months[months.count - 1].ym != ym {
+                months.append(MGroup(ym: ym, days: [], count: 0, bytes: 0))
+            }
+            months[months.count - 1].days.append(g)
+            months[months.count - 1].count += dCount
+            months[months.count - 1].bytes += dBytes
+            let yi = years.count - 1
+            years[yi].months = months
+            years[yi].count += dCount
+            years[yi].bytes += dBytes
+        }
+        return years
+    }
+
+    private func initDefaultExpand() {
+        guard !didInitExpand, let first = store.groups.first else { return }
+        expandedYears.insert(String(first.date.prefix(4)))
+        expandedMonths.insert(String(first.date.prefix(7)))
+        expandedDays.insert(first.date)
+        didInitExpand = true
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -196,9 +234,12 @@ struct GalleryView: View {
                 Spacer()
             } else {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 14) {
-                        ForEach(store.groups) { g in
-                            DateSectionView(group: g, selected: $selected)
+                    LazyVStack(alignment: .leading, spacing: 10) {
+                        ForEach(tree) { y in
+                            YearSectionView(year: y, selected: $selected,
+                                            expandedYears: $expandedYears,
+                                            expandedMonths: $expandedMonths,
+                                            expandedDays: $expandedDays)
                         }
                     }
                     .padding(.horizontal, 10)
@@ -238,9 +279,13 @@ struct GalleryView: View {
             if store.groups.isEmpty && !store.loading {
                 store.reload()
             }
+            initDefaultExpand()
         }
         .onChange(of: deleteAfter) { v in
             UserDefaults.standard.set(v, forKey: "pr_del")
+        }
+        .onChange(of: store.groups.count) { _ in
+            initDefaultExpand()
         }
         .confirmationDialog("开始上传？", isPresented: $confirmStart, titleVisibility: .visible) {
             Button(deleteAfter ? "上传 \(selected.count) 项，成功后移至最近删除" : "上传 \(selected.count) 项（保留原图）") {
@@ -261,40 +306,228 @@ struct GalleryView: View {
     }
 }
 
-struct DateSectionView: View {
-    let group: DateGroup
-    @Binding var selected: Set<String>
+struct YGroup: Identifiable {
+    let year: String
+    var months: [MGroup]
+    var count: Int
+    var bytes: Int64
+    var id: String { year }
+}
 
-    private var allSelected: Bool {
-        !group.items.isEmpty && group.items.allSatisfy { selected.contains($0.id) }
+struct MGroup: Identifiable {
+    let ym: String
+    var days: [DateGroup]
+    var count: Int
+    var bytes: Int64
+    var id: String { ym }
+}
+
+/// 三态勾选框：0 未选 / 1 部分选中 / 2 全选
+struct TriCheck: View {
+    let state: Int
+    var body: some View {
+        ZStack {
+            Circle().fill(state == 0 ? Color(uiColor: .systemBackground) : Color.blue)
+            Circle().stroke(state == 0 ? Color.gray.opacity(0.45) : Color.blue, lineWidth: 2)
+            if state == 2 {
+                Image(systemName: "checkmark").font(.system(size: 11, weight: .heavy)).foregroundColor(.white)
+            } else if state == 1 {
+                Image(systemName: "minus").font(.system(size: 11, weight: .heavy)).foregroundColor(.white)
+            }
+        }
+        .frame(width: 24, height: 24)
     }
+}
+
+/// 年：左侧勾选框 = 全选/取消本年；点其余区域展开/折叠
+struct YearSectionView: View {
+    let year: YGroup
+    @Binding var selected: Set<String>
+    @Binding var expandedYears: Set<String>
+    @Binding var expandedMonths: Set<String>
+    @Binding var expandedDays: Set<String>
+
+    private var items: [PhotoItem] { year.months.flatMap { $0.days }.flatMap { $0.items } }
+    private var selCount: Int { items.reduce(0) { $0 + (selected.contains($1.id) ? 1 : 0) } }
+    private var state: Int { selCount == 0 ? 0 : (selCount == items.count ? 2 : 1) }
+    private var isOpen: Bool { expandedYears.contains(year.year) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Text(group.date).font(.headline)
-                Text("\(group.items.count) 项 · \(fmtBytes(group.items.reduce(0) { $0 + $1.size }))")
-                    .font(.caption).foregroundColor(.secondary)
-                Spacer()
-                Button(allSelected ? "取消本日" : "全选本日") {
-                    if allSelected {
-                        for it in group.items { selected.remove(it.id) }
-                    } else {
-                        for it in group.items { selected.insert(it.id) }
-                    }
-                }
-                .font(.subheadline)
-            }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 4), spacing: 4) {
-                ForEach(group.items) { it in
-                    ThumbCell(item: it, isSelected: selected.contains(it.id))
-                        .onTapGesture {
-                            if selected.contains(it.id) { selected.remove(it.id) }
-                            else { selected.insert(it.id) }
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Button { toggle() } label: { TriCheck(state: state) }
+                    .buttonStyle(.plain)
+                Button { toggleExpand() } label: {
+                    HStack(spacing: 6) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(year.year + "年").font(.headline)
+                            Text("\(year.count) 项 · \(fmtBytes(year.bytes)) · 已选 \(selCount)")
+                                .font(.caption).foregroundColor(.secondary)
                         }
+                        Spacer()
+                        Image(systemName: isOpen ? "chevron.down" : "chevron.right")
+                            .font(.caption).foregroundColor(.secondary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+
+            if isOpen {
+                Divider().padding(.leading, 12)
+                ForEach(year.months) { m in
+                    MonthSectionView(month: m, selected: $selected,
+                                     expandedMonths: $expandedMonths,
+                                     expandedDays: $expandedDays)
                 }
             }
         }
+        .background(Color(uiColor: .secondarySystemBackground))
+        .cornerRadius(12)
+    }
+
+    private func toggle() {
+        if state == 2 { items.forEach { selected.remove($0.id) } }
+        else { items.forEach { selected.insert($0.id) } }
+    }
+
+    private func toggleExpand() {
+        if isOpen { expandedYears.remove(year.year) } else { expandedYears.insert(year.year) }
+    }
+}
+
+/// 月
+struct MonthSectionView: View {
+    let month: MGroup
+    @Binding var selected: Set<String>
+    @Binding var expandedMonths: Set<String>
+    @Binding var expandedDays: Set<String>
+
+    private var items: [PhotoItem] { month.days.flatMap { $0.items } }
+    private var selCount: Int { items.reduce(0) { $0 + (selected.contains($1.id) ? 1 : 0) } }
+    private var state: Int { selCount == 0 ? 0 : (selCount == items.count ? 2 : 1) }
+    private var isOpen: Bool { expandedMonths.contains(month.ym) }
+    private var title: String { String(Int(month.ym.suffix(2)) ?? 0) + "月" }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Button { toggle() } label: { TriCheck(state: state) }
+                    .buttonStyle(.plain)
+                Button { toggleExpand() } label: {
+                    HStack(spacing: 6) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(title).font(.subheadline.bold())
+                            Text("\(month.count) 项 · \(fmtBytes(month.bytes)) · 已选 \(selCount)")
+                                .font(.caption).foregroundColor(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: isOpen ? "chevron.down" : "chevron.right")
+                            .font(.caption).foregroundColor(.secondary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.leading, 26)
+            .padding(.trailing, 12)
+            .padding(.vertical, 8)
+
+            if isOpen {
+                ForEach(month.days) { d in
+                    DaySectionView(group: d, selected: $selected, expandedDays: $expandedDays)
+                }
+            }
+        }
+    }
+
+    private func toggle() {
+        if state == 2 { items.forEach { selected.remove($0.id) } }
+        else { items.forEach { selected.insert($0.id) } }
+    }
+
+    private func toggleExpand() {
+        if isOpen { expandedMonths.remove(month.ym) } else { expandedMonths.insert(month.ym) }
+    }
+}
+
+/// 日
+struct DaySectionView: View {
+    let group: DateGroup
+    @Binding var selected: Set<String>
+    @Binding var expandedDays: Set<String>
+
+    private static let parseFmt: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+    private static let labelFmt: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "M月d日 EEE"
+        return f
+    }()
+
+    private var selCount: Int { group.items.reduce(0) { $0 + (selected.contains($1.id) ? 1 : 0) } }
+    private var state: Int { selCount == 0 ? 0 : (selCount == group.items.count ? 2 : 1) }
+    private var isOpen: Bool { expandedDays.contains(group.date) }
+    private var dayBytes: Int64 { group.items.reduce(0) { $0 + $1.size } }
+    private var title: String {
+        if let d = DaySectionView.parseFmt.date(from: group.date) { return DaySectionView.labelFmt.string(from: d) }
+        return group.date
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Button { toggle() } label: { TriCheck(state: state) }
+                    .buttonStyle(.plain)
+                Button { toggleExpand() } label: {
+                    HStack(spacing: 6) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(title).font(.footnote.bold())
+                            Text("\(group.items.count) 项 · \(fmtBytes(dayBytes)) · 已选 \(selCount)")
+                                .font(.caption2).foregroundColor(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: isOpen ? "chevron.down" : "chevron.right")
+                            .font(.caption2).foregroundColor(.secondary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.leading, 44)
+            .padding(.trailing, 12)
+            .padding(.vertical, 7)
+
+            if isOpen {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 4), spacing: 4) {
+                    ForEach(group.items) { it in
+                        ThumbCell(item: it, isSelected: selected.contains(it.id))
+                            .onTapGesture {
+                                if selected.contains(it.id) { selected.remove(it.id) }
+                                else { selected.insert(it.id) }
+                            }
+                    }
+                }
+                .padding(.horizontal, 4)
+                .padding(.bottom, 8)
+            }
+        }
+    }
+
+    private func toggle() {
+        if state == 2 { group.items.forEach { selected.remove($0.id) } }
+        else { group.items.forEach { selected.insert($0.id) } }
+    }
+
+    private func toggleExpand() {
+        if isOpen { expandedDays.remove(group.date) } else { expandedDays.insert(group.date) }
     }
 }
 
