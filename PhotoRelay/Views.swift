@@ -3,17 +3,68 @@ import UIKit
 
 struct RootView: View {
     @EnvironmentObject var app: AppState
+    @EnvironmentObject var store: PhotoStore
     @EnvironmentObject var uploader: UploadManager
+    @State private var showJobScreen = false
+
+    private var jobRunning: Bool { uploader.active || uploader.finished }
+
+    private var bannerText: String {
+        if uploader.finished { return "上传完成 · 查看结果" }
+        if uploader.phase == "waitingDelete" { return "等待确认删除…" }
+        let pct = uploader.total > 0 ? Int(Double(uploader.done) * 100 / Double(uploader.total)) : 0
+        return "正在上传 \(uploader.done)/\(uploader.total) · \(pct)%"
+    }
+
+    private var jobBanner: some View {
+        Button {
+            showJobScreen = true
+        } label: {
+            HStack(spacing: 8) {
+                if uploader.active && uploader.phase != "waitingDelete" {
+                    ProgressView().tint(.white)
+                }
+                Text(bannerText).font(.footnote.bold()).lineLimit(1)
+                Spacer()
+                Text("查看 ›").font(.footnote.bold())
+            }
+            .foregroundColor(.white)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .background(Color.blue)
+            .cornerRadius(12)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+        }
+        .buttonStyle(.plain)
+    }
 
     var body: some View {
-        Group {
-            if uploader.active || uploader.finished {
-                JobView()
-            } else if app.screen == .gallery {
-                GalleryView()
-            } else {
-                SetupView()
+        ZStack {
+            Group {
+                if app.screen == .gallery {
+                    GalleryView()
+                } else {
+                    SetupView()
+                }
             }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if jobRunning && !showJobScreen {
+                    jobBanner
+                }
+            }
+
+            // 上传进度页盖在相册页上面：点「回到相册」只是把它藏起来，上传任务在后台继续
+            if jobRunning && showJobScreen {
+                JobView(onClose: { showJobScreen = false })
+                    .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+            }
+        }
+        .onChange(of: uploader.active) { active in
+            if active { showJobScreen = true }
+        }
+        .onChange(of: uploader.finished) { fin in
+            if fin { store.reload() }
         }
     }
 }
@@ -166,8 +217,12 @@ struct GalleryView: View {
                     Button {
                         confirmStart = true
                     } label: {
-                        Text(selected.isEmpty ? "开始上传" : "开始上传（\(selected.count) 项）")
-                            .bold()
+                        if uploader.active {
+                            Text("正在上传中… \(uploader.done)/\(uploader.total)").bold()
+                        } else {
+                            Text(selected.isEmpty ? "开始上传" : "开始上传（\(selected.count) 项）")
+                                .bold()
+                        }
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(selected.isEmpty || uploader.active)
@@ -202,7 +257,7 @@ struct GalleryView: View {
     private func startJob() {
         let items = store.groups.flatMap { $0.items }.filter { selected.contains($0.id) }
         selected.removeAll()
-        uploader.start(items: items, deleteAfter: deleteAfter, base: app.base, token: app.token)
+        uploader.start(items: items, deleteAfter: deleteAfter, base: app.base, token: app.token, device: DeviceFolder.name())
     }
 }
 
@@ -297,6 +352,7 @@ struct ThumbCell: View {
 struct JobView: View {
     @EnvironmentObject var uploader: UploadManager
     @EnvironmentObject var store: PhotoStore
+    var onClose: () -> Void = {}
 
     private var progressFraction: Double {
         let t = Double(max(uploader.total, 1))
@@ -316,7 +372,19 @@ struct JobView: View {
     var body: some View {
         VStack(spacing: 0) {
             VStack(spacing: 8) {
-                Text(titleText).font(.title3.bold()).padding(.top, 10)
+                if !uploader.finished {
+                    HStack {
+                        Button {
+                            onClose()   // 收起上传界面回到相册，上传在后台继续
+                        } label: {
+                            Label("回到相册", systemImage: "chevron.left").font(.subheadline)
+                        }
+                        Spacer()
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.top, 8)
+                }
+                Text(titleText).font(.title3.bold()).padding(.top, uploader.finished ? 10 : 0)
 
                 if !uploader.finished && uploader.phase == "uploading" {
                     ProgressView(value: progressFraction)

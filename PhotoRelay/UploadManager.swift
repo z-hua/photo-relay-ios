@@ -15,6 +15,7 @@ final class UploadManager: ObservableObject {
 
     private var base = ""
     private var token = ""
+    private var device = ""
     private var bgTask: UIBackgroundTaskIdentifier = .invalid
 
     func reset() {
@@ -32,10 +33,11 @@ final class UploadManager: ObservableObject {
         }
     }
 
-    func start(items: [PhotoItem], deleteAfter: Bool, base: String, token: String) {
+    func start(items: [PhotoItem], deleteAfter: Bool, base: String, token: String, device: String) {
         if active || items.isEmpty { return }
         self.base = base
         self.token = token
+        self.device = device
         results = []
         done = 0
         total = items.count
@@ -122,7 +124,7 @@ final class UploadManager: ObservableObject {
                     self.currentName = attempt > 1 ? "\(it.name)（重试 \(attempt)/\(maxAttempts)）" : it.name
                     self.sent = 0
                 }
-                let out = Net.upload(base: base, token: token, name: it.name, date: it.date, sha: sha, fileURL: exp.url)
+                let out = Net.upload(base: base, token: token, name: it.name, date: it.date, sha: sha, device: device, fileURL: exp.url)
                 var retryable = true
                 if let err = out.errorText {
                     message = "网络错误: " + err

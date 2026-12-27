@@ -121,10 +121,10 @@ enum Net {
     }
 
     /// 阻塞式上传（只在后台队列调用）。fileURL 里的文件原样作为请求体发送。
-    static func upload(base: String, token: String, name: String, date: String, sha: String, fileURL: URL) -> UploadOutcome {
+    static func upload(base: String, token: String, name: String, date: String, sha: String, device: String, fileURL: URL) -> UploadOutcome {
         let urlStr = trimSlash(base) + "/api/upload?t=" + enc(token)
             + "&name=" + enc(name) + "&date=" + enc(date)
-            + "&sha=" + sha + "&src=ios-app"
+            + "&sha=" + sha + "&src=ios-app&device=" + enc(device)
         guard let url = URL(string: urlStr) else {
             return UploadOutcome(status: 0, json: nil, errorText: "bad url")
         }
