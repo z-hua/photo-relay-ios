@@ -7,6 +7,8 @@ final class PhotoStore: ObservableObject {
     @Published var loading = false
     @Published var denied = false
     @Published var totalCount = 0
+    /// 每次相册重新扫描完成 +1，给界面一个确定会变的信号（用于清理失效勾选、强制刷新列表）
+    @Published var generation = 0
 
     static let dayFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -40,6 +42,7 @@ final class PhotoStore: ObservableObject {
                 self.groups = groups
                 self.totalCount = total
                 self.loading = false
+                self.generation += 1
             }
         }
     }

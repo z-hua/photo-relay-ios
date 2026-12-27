@@ -235,7 +235,7 @@ struct GalleryView: View {
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
-                        ForEach(tree) { y in
+                        ForEach(tree, id: \.sig) { y in
                             YearSectionView(year: y, selected: $selected,
                                             expandedYears: $expandedYears,
                                             expandedMonths: $expandedMonths,
@@ -287,6 +287,9 @@ struct GalleryView: View {
         .onChange(of: store.groups.count) { _ in
             initDefaultExpand()
         }
+        .onChange(of: store.generation) { _ in
+            pruneSelection()
+        }
         .confirmationDialog("开始上传？", isPresented: $confirmStart, titleVisibility: .visible) {
             Button(deleteAfter ? "上传 \(selected.count) 项，成功后移至最近删除" : "上传 \(selected.count) 项（保留原图）") {
                 startJob()
@@ -296,6 +299,14 @@ struct GalleryView: View {
             Text(deleteAfter
                  ? "全部上传完成后会弹出系统删除确认框，点「允许」原图才会移入最近删除。"
                  : "只上传，不删除手机里的原图。")
+        }
+    }
+
+    /// 相册重新扫描后，把已经被删掉/移走的照片从勾选集合里剔掉
+    private func pruneSelection() {
+        let alive = Set(store.groups.flatMap { $0.items }.map { $0.id })
+        if !selected.isSubset(of: alive) {
+            selected = selected.intersection(alive)
         }
     }
 
@@ -312,6 +323,8 @@ struct YGroup: Identifiable {
     var count: Int
     var bytes: Int64
     var id: String { year }
+    /// 内容签名：照片数/大小一变就变，用作 ForEach 的 id → 该年子树会重建，列表立刻反映最新数据
+    var sig: String { "\(year)-\(count)-\(bytes)" }
 }
 
 struct MGroup: Identifiable {
@@ -320,6 +333,15 @@ struct MGroup: Identifiable {
     var count: Int
     var bytes: Int64
     var id: String { ym }
+    var sig: String { "\(ym)-\(count)-\(bytes)" }
+}
+
+extension DateGroup {
+    /// 内容签名（当天照片数/大小/首张照片变化都会变）
+    var sig: String {
+        let bytes = items.reduce(Int64(0)) { $0 + $1.size }
+        return "\(date)-\(items.count)-\(bytes)-\(items.first?.id ?? "")"
+    }
 }
 
 /// 三态勾选框：0 未选 / 1 部分选中 / 2 全选
@@ -377,7 +399,7 @@ struct YearSectionView: View {
 
             if isOpen {
                 Divider().padding(.leading, 12)
-                ForEach(year.months) { m in
+                ForEach(year.months, id: \.sig) { m in
                     MonthSectionView(month: m, selected: $selected,
                                      expandedMonths: $expandedMonths,
                                      expandedDays: $expandedDays)
@@ -436,7 +458,7 @@ struct MonthSectionView: View {
             .padding(.vertical, 8)
 
             if isOpen {
-                ForEach(month.days) { d in
+                ForEach(month.days, id: \.sig) { d in
                     DaySectionView(group: d, selected: $selected, expandedDays: $expandedDays)
                 }
             }
