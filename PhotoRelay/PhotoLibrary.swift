@@ -96,14 +96,34 @@ final class PhotoStore: ObservableObject {
 
         let options = PHAssetResourceRequestOptions()
         options.isNetworkAccessAllowed = true
+        FileManager.default.createFile(atPath: dst.path, contents: nil)
+        guard let fh = try? FileHandle(forWritingTo: dst) else { return nil }
         let sem = DispatchSemaphore(value: 0)
         var failed = false
-        PHAssetResourceManager.default().writeData(for: res, toFile: dst, options: options) { err in
+        var writeFailed = false
+        // 用 requestData 分块流式写盘（不再用 writeData 整体导出）：大视频/iCloud 原图也不会把整文件堆进内存
+        let req = PHAssetResourceManager.default().requestData(for: res, options: options, dataReceivedHandler: { data in
+            do {
+                try fh.write(contentsOf: data)
+            } catch {
+                writeFailed = true
+            }
+        }, completionHandler: { err in
             if err != nil { failed = true }
             sem.signal()
+        })
+        let waitRes = sem.wait(timeout: .now() + 600)
+        if waitRes == .timedOut {
+            req.cancel()
+            try? fh.close()
+            try? FileManager.default.removeItem(at: dst)
+            return nil
         }
-        _ = sem.wait(timeout: .now() + 600)
-        if failed { return nil }
+        try? fh.close()
+        if failed || writeFailed {
+            try? FileManager.default.removeItem(at: dst)
+            return nil
+        }
         let attrs = try? FileManager.default.attributesOfItem(atPath: dst.path)
         let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
         return (dst, name, size)
@@ -135,6 +155,12 @@ final class ThumbLoader {
     private let cache = NSCache<NSString, UIImage>()
     private let manager = PHImageManager.default()
 
+    init() {
+        // 给缩略图缓存设上限，避免大相册浏览时内存无限增长被系统杀掉
+        cache.countLimit = 500
+        cache.totalCostLimit = 48 * 1024 * 1024
+    }
+
     func image(for id: String, completion: @escaping (UIImage?) -> Void) {
         if let img = cache.object(forKey: id as NSString) {
             completion(img)
@@ -149,7 +175,8 @@ final class ThumbLoader {
         manager.requestImage(for: asset, targetSize: CGSize(width: 240, height: 240),
                              contentMode: .aspectFill, options: opts) { [weak self] img, _ in
             guard let img = img else { return }
-            self?.cache.setObject(img, forKey: id as NSString)
+            let cost = Int(img.size.width * img.size.height * img.scale * img.scale * 4)
+            self?.cache.setObject(img, forKey: id as NSString, cost: cost)
             DispatchQueue.main.async { completion(img) }
         }
     }
