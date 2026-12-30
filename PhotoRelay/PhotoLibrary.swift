@@ -102,7 +102,7 @@ final class PhotoStore: ObservableObject {
         var failed = false
         var writeFailed = false
         // 用 requestData 分块流式写盘（不再用 writeData 整体导出）：大视频/iCloud 原图也不会把整文件堆进内存
-        let req = PHAssetResourceManager.default().requestData(for: res, options: options, dataReceivedHandler: { data in
+        let reqID = PHAssetResourceManager.default().requestData(for: res, options: options, dataReceivedHandler: { data in
             do {
                 try fh.write(contentsOf: data)
             } catch {
@@ -114,7 +114,7 @@ final class PhotoStore: ObservableObject {
         })
         let waitRes = sem.wait(timeout: .now() + 600)
         if waitRes == .timedOut {
-            req.cancel()
+            PHAssetResourceManager.default().cancelDataRequest(reqID)
             try? fh.close()
             try? FileManager.default.removeItem(at: dst)
             return nil
